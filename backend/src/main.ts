@@ -33,8 +33,19 @@ async function bootstrap() {
   app.use(compression());
 
   // CORS
+  // FRONTEND_URL 은 쉼표로 여러 개를 지정할 수 있다.
+  // localhost 와 127.0.0.1 은 브라우저에서 서로 다른 origin 이므로 둘 다 허용한다.
+  const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  if (process.env.NODE_ENV !== 'production') {
+    for (const dev of ['http://localhost:5173', 'http://127.0.0.1:5173']) {
+      if (!allowedOrigins.includes(dev)) allowedOrigins.push(dev);
+    }
+  }
   app.enableCors({
-    origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+    origin: allowedOrigins,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization', 'X-MCP-API-Key'],

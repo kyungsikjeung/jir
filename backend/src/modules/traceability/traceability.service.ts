@@ -119,8 +119,27 @@ export class TraceabilityService {
     };
   }
 
-  async getLinks(spaceKey: string, itemId: string) {
+  async getLinks(
+    spaceKey: string,
+    itemId?: string,
+  ): Promise<any[]> {
     const space = await this.space(spaceKey);
+
+    // itemId 미지정 시 공간 전체 링크를 from/to 키와 함께 반환한다.
+    if (!itemId) {
+      const ids = await this.spaceItemIds(space.id);
+      const links = await this.prisma.traceLink.findMany({
+        where: { OR: [{ fromId: { in: ids } }, { toId: { in: ids } }] },
+        orderBy: { createdAt: 'asc' },
+      });
+      const keyById = await this.itemKeyMap(links.flatMap((l) => [l.fromId, l.toId]));
+      return links.map((l) => ({
+        ...l,
+        fromKey: keyById.get(l.fromId) ?? null,
+        toKey: keyById.get(l.toId) ?? null,
+      }));
+    }
+
     const item = await this.prisma.workItem.findUnique({ where: { id: itemId } });
     if (!item || item.spaceId !== space.id) {
       throw new NotFoundException(`Item not found: ${itemId}`);
@@ -130,9 +149,9 @@ export class TraceabilityService {
       orderBy: { createdAt: 'asc' },
     });
     if (!links.length) return [];
-    const partnerIds = Array.from(
-      new Set(links.flatMap((l) => [l.fromId, l.toId]).filter((id) => id !== itemId)),
-    );
+    const partnerIds = links
+      .flatMap((l) => [l.fromId, l.toId])
+      .filter((id) => id !== itemId);
     const partners = await this.prisma.workItem.findMany({
       where: { id: { in: partnerIds } },
       select: { id: true, key: true, title: true },
@@ -149,6 +168,23 @@ export class TraceabilityService {
         partnerTitle: titleById.get(partnerId) ?? null,
       };
     });
+  }
+
+  private async spaceItemIds(spaceId: string): Promise<string[]> {
+    const items = await this.prisma.workItem.findMany({
+      where: { spaceId },
+      select: { id: true },
+    });
+    return items.map((i) => i.id);
+  }
+
+  private async itemKeyMap(ids: string[]): Promise<Map<string, string>> {
+    const unique = Array.from(new Set(ids));
+    const items = await this.prisma.workItem.findMany({
+      where: { id: { in: unique } },
+      select: { id: true, key: true },
+    });
+    return new Map(items.map((i) => [i.id, i.key]));
   }
 
   async markSuspect(changedItemId: string, reason?: string) {

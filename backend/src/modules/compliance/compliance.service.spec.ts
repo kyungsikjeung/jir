@@ -10,13 +10,40 @@ function createPrismaMock() {
   };
 }
 
+const audit = { log: jest.fn() };
+
+describe('ComplianceService.releaseBaseline', () => {
+  it('릴리스 시 잠금과 감사 증적을 함께 기록한다', async () => {
+    const prisma = createPrismaMock();
+    const service = new ComplianceService(prisma as any, audit as any);
+    prisma.baseline.findUnique.mockResolvedValue({ id: 'b1', status: 'draft', isLocked: false, lockReason: null });
+    prisma.baseline.update.mockResolvedValue({ id: 'b1', status: 'released', isLocked: true });
+
+    await service.releaseBaseline('b1', 'u1');
+
+    const updateArg = prisma.baseline.update.mock.calls[0][0];
+    expect(updateArg.data.status).toBe('released');
+    expect(updateArg.data.isLocked).toBe(true);
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({ entityType: 'baseline', entityId: 'b1', action: 'release', actorId: 'u1', isEvidence: true }),
+    );
+  });
+
+  it('없는 기준선은 404', async () => {
+    const prisma = createPrismaMock();
+    const service = new ComplianceService(prisma as any, audit as any);
+    prisma.baseline.findUnique.mockResolvedValue(null);
+    await expect(service.releaseBaseline('nope', 'u1')).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
 describe('ComplianceService.lockBaseline', () => {
   let prisma: ReturnType<typeof createPrismaMock>;
   let service: ComplianceService;
 
   beforeEach(() => {
     prisma = createPrismaMock();
-    service = new ComplianceService(prisma as any);
+    service = new ComplianceService(prisma as any, audit as any);
   });
 
   it('기준선을 잠근다', async () => {
@@ -80,7 +107,7 @@ describe('ComplianceService.getBaselineDiff', () => {
 
   beforeEach(() => {
     prisma = createPrismaMock();
-    service = new ComplianceService(prisma as any);
+    service = new ComplianceService(prisma as any, audit as any);
   });
 
   it('버전 변화 항목을 반환한다', async () => {
@@ -112,7 +139,7 @@ describe('ComplianceService.assertBaselineUnlocked', () => {
 
   beforeEach(() => {
     prisma = createPrismaMock();
-    service = new ComplianceService(prisma as any);
+    service = new ComplianceService(prisma as any, audit as any);
   });
 
   it('잠긴 기준선은 BaselineItem 변경이 거부된다', async () => {

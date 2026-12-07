@@ -1,5 +1,7 @@
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  // Windows(개발)와 Linux(WSL2/Docker, CI, 배포) 양쪽에서 실행 가능하도록 엔진을 함께 생성
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
 }
 
 datasource db {
@@ -800,6 +802,8 @@ model AuditLog {
   sessionId      String?
   previousHash   String?
   chainHash      String
+  /// 해시 계산 규칙 버전. 1 = actorId undefined/null 미정규화(레거시), 2 = 정규화.
+  hashVersion    Int      @default(1)
   isEvidence     Boolean  @default(false)
   evidenceTag    String?
   createdAt      DateTime @default(now())

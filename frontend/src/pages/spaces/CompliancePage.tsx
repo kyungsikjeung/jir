@@ -68,6 +68,10 @@ export default function CompliancePage() {
   const [lockTarget, setLockTarget] = useState<BaselineRow | null>(null);
   const [lockReason, setLockReason] = useState('');
   const [diffTarget, setDiffTarget] = useState<BaselineRow | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newVersion, setNewVersion] = useState('');
+  const [newType, setNewType] = useState('release');
 
   const { data: compliance, isLoading } = useQuery({
     queryKey: ['compliance', spaceKey],
@@ -109,8 +113,35 @@ export default function CompliancePage() {
     onError: () => toast.error('기준선 잠금에 실패했습니다.'),
   });
 
-  const { data: detail, isLoading: detailLoading } = useQuery({
-    queryKey: ['compliance-detail', spaceKey, selected],
+  const createMutation = useMutation({
+    mutationFn: () =>
+      apiClient.post(`/api/spaces/${spaceKey}/compliance/baselines`, {
+        name: newName.trim(),
+        version: newVersion.trim() || undefined,
+        baselineType: newType,
+      }),
+    onSuccess: () => {
+      toast.success('기준선이 생성되었습니다.');
+      queryClient.invalidateQueries({ queryKey: ['compliance-baselines', spaceKey] });
+      setCreateOpen(false);
+      setNewName('');
+      setNewVersion('');
+      setNewType('release');
+    },
+    onError: () => toast.error('기준선 생성에 실패했습니다.'),
+  });
+
+  const releaseMutation = useMutation({
+    mutationFn: (baselineId: string) =>
+      apiClient.post(`/api/spaces/${spaceKey}/compliance/baselines/${baselineId}/release`),
+    onSuccess: () => {
+      toast.success('기준선이 릴리스되어 잠겼습니다.');
+      queryClient.invalidateQueries({ queryKey: ['compliance-baselines', spaceKey] });
+    },
+    onError: () => toast.error('기준선 릴리스에 실패했습니다.'),
+  });
+
+  const { data: detail, isLoading: detailLoading } = useQuery({    queryKey: ['compliance-detail', spaceKey, selected],
     queryFn: async () => {
       const res = await apiClient.get(`/api/spaces/${spaceKey}/compliance/${selected}`);
       return res.data as ProcessDetail;
@@ -352,9 +383,18 @@ export default function CompliancePage() {
 
       {/* 기준선 (Baselines) — 비교/잠금 */}
       <section aria-labelledby="baseline-heading" className="bg-white rounded-lg shadow p-6">
-        <h2 id="baseline-heading" className="text-lg font-semibold mb-3">
-          기준선 (Baselines)
-        </h2>
+        <div className="flex flex-wrap justify-between items-center gap-3 mb-3">
+          <h2 id="baseline-heading" className="text-lg font-semibold">
+            기준선 (Baselines)
+          </h2>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => setCreateOpen(true)}
+          >
+            기준선 생성
+          </button>
+        </div>
         {baselinesLoading ? (
           <p role="status">Loading...</p>
         ) : (
@@ -385,7 +425,7 @@ export default function CompliancePage() {
                   header: '',
                   value: () => 0,
                   render: (b) => (
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
@@ -403,6 +443,14 @@ export default function CompliancePage() {
                         }}
                       >
                         잠금
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={b.status === 'released' || releaseMutation.isPending}
+                        onClick={() => releaseMutation.mutate(b.id)}
+                      >
+                        {b.status === 'released' ? '릴리스됨' : '릴리스'}
                       </button>
                     </div>
                   ),
@@ -445,6 +493,80 @@ export default function CompliancePage() {
           </>
         )}
       </section>
+
+      <Modal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="기준선 생성"
+      >
+        <form
+          className="flex flex-col gap-4"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!newName.trim()) {
+              toast.error('기준선 이름을 입력하세요.');
+              return;
+            }
+            createMutation.mutate();
+          }}
+        >
+          <div className="field">
+            <label htmlFor="baseline-name">이름 *</label>
+            <input
+              id="baseline-name"
+              type="text"
+              required
+              maxLength={100}
+              placeholder="예: SW Release 1.0"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="baseline-version">버전 (선택)</label>
+            <input
+              id="baseline-version"
+              type="text"
+              maxLength={50}
+              placeholder="미입력 시 오늘 날짜"
+              value={newVersion}
+              onChange={(e) => setNewVersion(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="baseline-type">유형</label>
+            <select
+              id="baseline-type"
+              value={newType}
+              onChange={(e) => setNewType(e.target.value)}
+            >
+              <option value="release">release</option>
+              <option value="milestone">milestone</option>
+              <option value="internal">internal</option>
+            </select>
+          </div>
+          <p className="text-sm text-gray-500">
+            생성 시점의 모든 작업 항목 버전이 기준선에 스냅샷으로 기록됩니다.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setCreateOpen(false)}
+            >
+              취소
+            </button>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={createMutation.isPending}
+            >
+              {createMutation.isPending ? '생성 중…' : '생성'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal
         open={!!lockTarget}

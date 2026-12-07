@@ -1,9 +1,13 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 
 @Injectable()
 export class ComplianceService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private audit: AuditService,
+  ) {}
 
   private async space(key: string) {
     const space = await this.prisma.space.findUnique({ where: { key } });
@@ -129,13 +133,40 @@ export class ComplianceService {
     return { ...baseline, itemCount: items.length };
   }
 
+  /**
+   * 기준선 릴리스.
+   *
+   * ASPICE SUP.8: 릴리스된 기준선은 고정되어야 하므로 잠금까지 함께 수행하고,
+   * 누가 언제 릴리스했는지 감사 로그에 증적으로 남긴다.
+   */
   async releaseBaseline(baselineId: string, userId: string) {
     const baseline = await this.prisma.baseline.findUnique({ where: { id: baselineId } });
     if (!baseline) throw new NotFoundException(`Baseline not found: ${baselineId}`);
-    return this.prisma.baseline.update({
+
+    const released = await this.prisma.baseline.update({
       where: { id: baselineId },
-      data: { status: 'released', releasedAt: new Date(), approvedById: userId, approvedAt: new Date() },
+      data: {
+        status: 'released',
+        releasedAt: new Date(),
+        approvedById: userId,
+        approvedAt: new Date(),
+        isLocked: true,
+        lockReason: baseline.lockReason ?? 'released',
+      },
     });
+
+    await this.audit.log({
+      entityType: 'baseline',
+      entityId: baselineId,
+      action: 'release',
+      actorId: userId,
+      oldValue: { status: baseline.status, isLocked: baseline.isLocked },
+      newValue: { status: 'released', isLocked: true },
+      isEvidence: true,
+      evidenceTag: 'SUP.8',
+    });
+
+    return released;
   }
 
   /** 기준선 잠금 (잠긴 기준선은 BaselineItem 변경 금지) */

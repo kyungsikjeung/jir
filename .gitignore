@@ -31,6 +31,9 @@ NUL
 logs/
 *.log
 npm-debug.log*
+# 로컬 실행 시 생성되는 임시 로그/에러 캡처
+.*.log
+.*.err
 
 # Docker
 docker-compose.override.yml
@@ -42,3 +45,7 @@ temp/
 # Agent / browser tooling artifacts
 .agents/
 .openchrome/
+
+# DB 덤프/백업 (로컬 전용)
+*.dump
+
