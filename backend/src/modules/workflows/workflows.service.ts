@@ -1,9 +1,13 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SignaturesService } from '../signatures/signatures.service';
 
 @Injectable()
 export class WorkflowsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private signatures: SignaturesService,
+  ) {}
 
   async getWorkflows(spaceKey: string) {
     const space = await this.prisma.space.findUnique({ where: { key: spaceKey } });
@@ -101,7 +105,48 @@ export class WorkflowsService {
     });
   }
 
-  async createApproval(data: any, userId: string) {
+  /**
+   * 승인 기록. ASPICE 증거 요건상 승인은 전자서명으로 뒷받침되어야 하므로,
+   * 비밀번호 재인증을 거쳐 전자서명을 함께 생성하고 그 해시를 승인 레코드에
+   * 바인딩한다. 서명 해시가 없으면 나중에 "누가 승인했는가"를 위조·부인할 수
+   * 있으므로 익명 승인(approverId='system')은 허용하지 않는다.
+   */
+  async createApproval(
+    data: any,
+    userId: string,
+    ctx?: { ipAddress?: string },
+  ) {
+    if (!userId) {
+      throw new BadRequestException('승인자 정보가 없습니다. 다시 로그인하세요.');
+    }
+    if (!['approved', 'rejected'].includes(data.decision)) {
+      throw new BadRequestException(
+        `decision 은 approved 또는 rejected 여야 합니다: ${data.decision}`,
+      );
+    }
+
+    // 작업 항목 status 를 먼저 확정한 뒤 서명한다.
+    // 서명은 대상 콘텐츠 해시에 바인딩되므로, 서명 후에 상태를 바꾸면
+    // "서명 이후 내용이 변경되었습니다"로 즉시 무효가 된다.
+    if (data.decision === 'approved') {
+      const item = await this.prisma.workItem.findUnique({ where: { id: data.entityId } });
+      if (item && item.spaceId) {
+        await this.prisma.workItem.update({ where: { id: item.id }, data: { status: 'Approved' } });
+      }
+    }
+
+    const signature = await this.signatures.sign({
+      entityType: data.entityType,
+      entityId: data.entityId,
+      signerId: userId,
+      password: data.password,
+      signatureType: 'typed',
+      signatureData: data.comment || '',
+      evidenceTag: 'SUP.1',
+      comment: data.comment,
+      ipAddress: ctx?.ipAddress,
+    });
+
     const approval = await this.prisma.approval.create({
       data: {
         entityType: data.entityType,
@@ -109,18 +154,12 @@ export class WorkflowsService {
         approverId: userId,
         decision: data.decision,
         comment: data.comment,
-        signature: data.signature,
-        signatureMethod: data.signatureMethod,
+        signature: signature.signatureHash,
+        signatureMethod: 'password+hmac-sha256',
       },
     });
-    // decision='approved' 시 작업 항목 status 반영
-    if (data.decision === 'approved') {
-      const item = await this.prisma.workItem.findUnique({ where: { id: data.entityId } });
-      if (item && item.spaceId) {
-        await this.prisma.workItem.update({ where: { id: item.id }, data: { status: 'Approved' } });
-      }
-    }
-    return approval;
+
+    return { ...approval, signatureRecord: signature };
   }
 
   /** 승인 목록 조회 (work_item 기준 spaceId 검증 + approver/item 정보 부착) */

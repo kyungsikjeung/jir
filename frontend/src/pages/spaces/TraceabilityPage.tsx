@@ -72,10 +72,45 @@ export default function TraceabilityPage() {
     onError: () => toast.error('처리하지 못했습니다.'),
   });
 
+  /** 매트릭스 셀에서 요구사항-테스트 링크를 만들거나 지운다. */
+  const toggleLink = useMutation({
+    mutationFn: async (args: { linkId?: string; reqId: string; testId: string }) => {
+      if (args.linkId) {
+        await apiClient.delete(`/api/spaces/${spaceKey}/trace/links/${args.linkId}`);
+        return 'deleted' as const;
+      }
+      await apiClient.post(`/api/spaces/${spaceKey}/trace/links`, {
+        fromType: 'requirement',
+        fromId: args.reqId,
+        toType: 'test_case',
+        toId: args.testId,
+        linkType: 'verified_by',
+      });
+      return 'created' as const;
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ['trace', spaceKey] });
+      queryClient.invalidateQueries({ queryKey: ['coverage', spaceKey] });
+      toast.success(result === 'created' ? '연결을 추가했습니다.' : '연결을 해제했습니다.');
+    },
+    onError: () => toast.error('연결을 변경하지 못했습니다.'),
+  });
+
   const linkSet = useMemo(() => {
     const set = new Set<string>();
     for (const link of matrix?.links ?? []) set.add(`${link.fromId}:${link.toId}`);
     return set;
+  }, [matrix]);
+
+  /** 요구사항-테스트 방향 링크의 id (해제 시 사용) */
+  const linkIdByPair = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const link of matrix?.links ?? []) {
+      if (link.fromType === 'requirement' && link.toType === 'test_case') {
+        map.set(`${link.fromId}:${link.toId}`, link.id);
+      }
+    }
+    return map;
   }, [matrix]);
 
   const itemById = useMemo(() => {
@@ -234,18 +269,34 @@ export default function TraceabilityPage() {
                     <span className="font-medium">{req.title}</span>
                   </th>
                   {tests.map((test) => {
-                    const linked = linkSet.has(`${req.id}:${test.id}`);
+                    const pair = `${req.id}:${test.id}`;
+                    const linked = linkSet.has(pair);
+                    const linkId = linkIdByPair.get(pair);
+                    const busy =
+                      toggleLink.isPending && toggleLink.variables?.reqId === req.id &&
+                      toggleLink.variables?.testId === test.id;
                     return (
                       <td key={test.id} className="text-center">
-                        {linked ? (
-                          <span className="text-green-600 font-bold" aria-label={`${req.key}는 ${test.key}로 검증됨`}>
-                            ✓
-                          </span>
-                        ) : (
-                          <span className="text-gray-300" aria-label="연결 없음">
-                            ·
-                          </span>
-                        )}
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ minWidth: '2.5rem' }}
+                          disabled={toggleLink.isPending}
+                          aria-pressed={linked}
+                          aria-label={
+                            linked
+                              ? `${req.key}와 ${test.key}의 연결을 해제합니다`
+                              : `${req.key}와 ${test.key}를 연결합니다`
+                          }
+                          title={linked ? '클릭하여 연결 해제' : '클릭하여 연결'}
+                          onClick={() => toggleLink.mutate({ linkId, reqId: req.id, testId: test.id })}
+                        >
+                          {busy ? '…' : linked ? (
+                            <span className="text-green-600 font-bold">✓</span>
+                          ) : (
+                            <span className="text-gray-400">＋</span>
+                          )}
+                        </button>
                       </td>
                     );
                   })}

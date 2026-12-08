@@ -29,7 +29,12 @@ export default function IssueDetailPage() {
   const [customFields, setCustomFields] = useState<Record<string, any>>({});
   const [customErrors, setCustomErrors] = useState<Record<string, string>>({});
   const [approvalOpen, setApprovalOpen] = useState(false);
-  const [approval, setApproval] = useState({ signature: '', decision: 'approved', comment: '' });
+  const [approval, setApproval] = useState({
+    signature: '',
+    decision: 'approved',
+    comment: '',
+    password: '',
+  });
 
   const { data: issue, isLoading } = useQuery({
     queryKey: ['issue', issueKey],
@@ -98,6 +103,7 @@ export default function IssueDetailPage() {
       return res.data;
     },
   });
+  void me;
 
   // 폼 상태를 이슈 데이터로 동기화
   useEffect(() => {
@@ -157,17 +163,18 @@ export default function IssueDetailPage() {
       apiClient.post(`/api/spaces/${spaceKey}/approvals`, {
         entityType: 'work_item',
         entityId: issue.id,
-        approverId: me?.id || 'system',
         decision: approval.decision,
         comment: approval.comment || undefined,
-        signature: approval.signature || undefined,
-        signatureMethod: approval.signature ? 'typed' : undefined,
+        password: approval.password,
       }),
     onSuccess: () => {
       toast.success('승인 이력이 등록되었습니다.');
+      queryClient.invalidateQueries({ queryKey: ['issue', spaceKey, issueKey] });
+      setApproval((p) => ({ ...p, password: '' }));
       setApprovalOpen(false);
     },
-    onError: () => toast.error('승인 등록에 실패했습니다.'),
+    onError: (err: any) =>
+      toast.error(err?.response?.data?.message || '승인 등록에 실패했습니다.'),
   });
 
   const userOptions: UserOption[] = (members ?? []).map((m) => ({
@@ -426,6 +433,16 @@ export default function IssueDetailPage() {
             value={approval.signature}
             onChange={(e: any) => setApproval((p) => ({ ...p, signature: e.target.value }))}
             placeholder="서명을 입력하세요"
+          />
+          <Field
+            id="approval-password"
+            label="비밀번호 재인증"
+            type="password"
+            value={approval.password}
+            onChange={(e: any) => setApproval((p) => ({ ...p, password: e.target.value }))}
+            placeholder="로그인 비밀번호"
+            required
+            hint="승인은 전자서명으로 기록됩니다. 본인 확인을 위해 비밀번호를 다시 입력하세요."
           />
           <SelectField
             id="approval-decision"

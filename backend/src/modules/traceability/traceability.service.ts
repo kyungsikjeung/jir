@@ -20,6 +20,19 @@ export class TraceabilityService {
     data: { fromType: string; fromId: string; toType: string; toId: string; linkType: string },
     userId: string,
   ) {
+    // 같은 링크를 다시 요청해도 실패하지 않도록 기존 링크를 먼저 찾는다.
+    // (매트릭스 셀 클릭처럼 토글 동작에서 중복 요청이 흔하다)
+    const existing = await this.prisma.traceLink.findFirst({
+      where: {
+        fromType: data.fromType,
+        fromId: data.fromId,
+        toType: data.toType,
+        toId: data.toId,
+        linkType: data.linkType,
+      },
+    });
+    if (existing) return existing;
+
     const link = await this.prisma.traceLink.create({
       data: {
         fromType: data.fromType,

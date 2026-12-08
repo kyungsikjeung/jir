@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Param, Body } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Param, Body, Request } from '@nestjs/common';
 import { WorkflowsService } from './workflows.service';
 
 @Controller('spaces/:key')
@@ -51,8 +51,10 @@ export class WorkflowsController {
   }
 
   @Post('approvals')
-  async createApproval(@Body() body: any) {
-    return this.workflowsService.createApproval(body, body.approverId || 'system');
+  async createApproval(@Body() body: any, @Request() req: any) {
+    return this.workflowsService.createApproval(body, req.user?.id, {
+      ipAddress: req.ip,
+    });
   }
 
   @Get('approvals')

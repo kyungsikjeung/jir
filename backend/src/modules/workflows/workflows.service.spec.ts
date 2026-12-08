@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+﻿import { NotFoundException } from '@nestjs/common';
 import { WorkflowsService } from './workflows.service';
 
 function createPrismaMock() {
@@ -19,7 +19,7 @@ describe('WorkflowsService.getReview', () => {
 
   beforeEach(() => {
     prisma = createPrismaMock();
-    service = new WorkflowsService(prisma as any);
+    service = new WorkflowsService(prisma as any, { sign: jest.fn().mockResolvedValue({ id: 'sig1', signatureHash: 'hash' }) } as any);
   });
 
   it('리뷰 상세 + findings + participants를 반환한다', async () => {
@@ -57,7 +57,7 @@ describe('WorkflowsService.updateReview', () => {
 
   beforeEach(() => {
     prisma = createPrismaMock();
-    service = new WorkflowsService(prisma as any);
+    service = new WorkflowsService(prisma as any, { sign: jest.fn().mockResolvedValue({ id: 'sig1', signatureHash: 'hash' }) } as any);
   });
 
   it('terminal 상태로 변경하면 completedAt을 설정한다', async () => {
@@ -96,7 +96,7 @@ describe('WorkflowsService.createApproval', () => {
 
   beforeEach(() => {
     prisma = createPrismaMock();
-    service = new WorkflowsService(prisma as any);
+    service = new WorkflowsService(prisma as any, { sign: jest.fn().mockResolvedValue({ id: 'sig1', signatureHash: 'hash' }) } as any);
   });
 
   it("decision='approved'면 작업 항목 status를 'Approved'로 반영한다", async () => {
@@ -144,7 +144,7 @@ describe('WorkflowsService.getApprovals', () => {
 
   beforeEach(() => {
     prisma = createPrismaMock();
-    service = new WorkflowsService(prisma as any);
+    service = new WorkflowsService(prisma as any, { sign: jest.fn().mockResolvedValue({ id: 'sig1', signatureHash: 'hash' }) } as any);
   });
 
   it('승인 목록을 조회한다 (approver/item 정보 부착)', async () => {

@@ -39,4 +39,9 @@ export class TraceabilityController {
   ) {
     return this.traceabilityService.resolveSuspect(id, body.resolution, req.user?.id);
   }
+
+  @Delete('links/:id')
+  async deleteLink(@Param('id') id: string) {
+    return this.traceabilityService.deleteLink(id);
+  }
 }
