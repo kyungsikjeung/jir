@@ -227,6 +227,9 @@ body {
 .field > label { font-weight: 600; font-size: 0.9rem; }
 .hint { color: hsl(var(--text-muted)); font-size: 0.85rem; }
 
+/* 명시적 .input 유틸 (아래 네이티브 스타일과 동일한 결과를 보장) */
+.input { inline-size: 100%; }
+
 input[type='text'],
 input[type='email'],
 input[type='password'],
@@ -545,6 +548,62 @@ details.tree > summary:hover { background: hsl(var(--surface-sunken)); }
   position: absolute;
   inset: auto 0.5rem 0;
   border-block-end: 3px solid hsl(var(--brand));
+}
+
+/* ── "더보기" 드롭다운 ──────────────────────────────────── */
+.space-nav-wrap { position: relative; }
+.space-more { position: relative; }
+.space-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.space-more-menu {
+  position: absolute;
+  inset-block-start: calc(100% + 0.375rem);
+  inset-inline-start: 0;
+  z-index: 30;
+  min-inline-size: 14rem;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.25rem;
+  padding: 0.5rem;
+  background: hsl(var(--surface));
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.625rem;
+  box-shadow: 0 0.75rem 2rem rgb(15 23 42 / 0.12);
+}
+.space-more-group + .space-more-group { border-block-start: 1px solid hsl(var(--border)); padding-block-start: 0.25rem; }
+.space-more-title {
+  margin: 0.25rem 0 0.125rem 0.5rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: hsl(var(--text-muted));
+}
+.space-more-item {
+  display: block;
+  padding: 0.4375rem 0.5rem;
+  border-radius: 0.375rem;
+  font-size: 0.875rem;
+  color: hsl(var(--text));
+  text-decoration: none;
+}
+.space-more-item:hover { background: hsl(var(--surface-sunken)); }
+.space-more-item.is-active {
+  background: hsl(var(--brand) / 0.1);
+  color: hsl(var(--brand));
+  font-weight: 600;
+}
+.space-more-item:focus-visible,
+.space-more-btn:focus-visible {
+  outline: 2px solid hsl(var(--brand));
+  outline-offset: 2px;
 }
 
 /* ── 모달 (html 가이드: native <dialog>) ─────────────────── */

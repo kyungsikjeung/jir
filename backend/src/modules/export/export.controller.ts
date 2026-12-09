@@ -1,6 +1,7 @@
 import { Controller, Get, Param, Res } from '@nestjs/common';
 import { Response } from 'express';
 import { ExportService } from './export.service';
+import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 
 @Controller('export')
 export class ExportController {
@@ -8,6 +9,7 @@ export class ExportController {
 
   // ── 문서 내보내기 ─────────────────────────────────────────
   @Get('documents/:id/pdf')
+  @RequirePermission('export:read')
   async exportPdf(@Param('id') id: string, @Res() res: Response) {
     const pdf = await this.exportService.exportDocumentToPdf(id);
     res.set({
@@ -19,6 +21,7 @@ export class ExportController {
   }
 
   @Get('documents/:id/docx')
+  @RequirePermission('export:read')
   async exportDocx(@Param('id') id: string, @Res() res: Response) {
     const docx = await this.exportService.exportDocumentToDocx(id);
     res.set({
@@ -31,6 +34,7 @@ export class ExportController {
   }
 
   @Get('documents/:id/html')
+  @RequirePermission('export:read')
   async exportHtml(@Param('id') id: string, @Res() res: Response) {
     const html = await this.exportService.exportDocumentToHtml(id);
     res.set({
@@ -42,6 +46,7 @@ export class ExportController {
 
   // ── 추적성 매트릭스 (Excel) ───────────────────────────────
   @Get('spaces/:key/traceability/excel')
+  @RequirePermission(['trace:read', 'export:read'])
   async exportTraceability(@Param('key') key: string, @Res() res: Response) {
     const excel = await this.exportService.exportTraceabilityToExcel(key);
     res.set({
@@ -55,6 +60,7 @@ export class ExportController {
 
   // ── ASPICE 컴플라이언스 (Excel) ───────────────────────────
   @Get('spaces/:key/compliance/excel')
+  @RequirePermission(['compliance:read', 'export:read'])
   async exportCompliance(@Param('key') key: string, @Res() res: Response) {
     const excel = await this.exportService.exportComplianceToExcel(key);
     res.set({

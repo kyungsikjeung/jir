@@ -27,7 +27,9 @@ import { TemplateModule } from './modules/templates/template.module';
 import { FieldDefinitionModule } from './modules/field-definitions/field-definition.module';
 import { EnginesModule } from './modules/engines/engines.module';
 import { SignaturesModule } from './modules/signatures/signatures.module';
+import { AdminModule } from './modules/admin/admin.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
+import { RolesGuard } from './common/guards/roles.guard';
 
 @Module({
   imports: [
@@ -58,10 +60,14 @@ import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
     FieldDefinitionModule,
     SignaturesModule,
     EnginesModule,
+    AdminModule,
   ],
   providers: [
     // 전역 JWT 인증 (@Public() 제외)
     { provide: APP_GUARD, useClass: JwtAuthGuard },
+    // 전역 역할/권한 검사 (@RequirePermission / @RequireRole)
+    // JwtAuthGuard 다음에 실행되므로 request.user 가 이미 채워져 있다.
+    { provide: APP_GUARD, useClass: RolesGuard },
   ],
 })
 export class AppModule {}

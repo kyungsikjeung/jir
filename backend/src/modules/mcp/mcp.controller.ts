@@ -1,39 +1,96 @@
-import { Controller, Get, Post, Body, Query, Req, Res, HttpCode, UnauthorizedException } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Query,
+  Req,
+  Res,
+  HttpCode,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { Response } from 'express';
 import { Subject } from 'rxjs';
+import { JwtService } from '@nestjs/jwt';
 import { McpService } from './mcp.service';
 import { Public } from '../../common/decorators/public.decorator';
+import { PrismaService } from '../../prisma/prisma.service';
 
 interface SseSession {
   subject: Subject<{ event: string; data: any }>;
 }
 
 /**
- * MCP 서버 엔드포인트
- * - Streamable HTTP:  POST /api/mcp            (JSON-RPC 2.0)
- * - SSE (legacy):      GET  /api/mcp/sse        (endpoint 이벤트 → /api/mcp/message?sessionId=...)
- * - SSE 메시지 수신:   POST /api/mcp/message
+ * MCP 서버 엔드포인트.
+ *
+ * 보안 모델 (이전 구현은 x-user-id 헤더를 그대로 믿어 누구나 쓰기가 가능했다):
+ *  1) Bearer JWT 가 있으면 JWT 로 사용자를 확정한다 (일반 API 와 동일한 신뢰 수준).
+ *  2) 없으면 x-mcp-api-key 가 MCP_API_KEY 와 일치해야 하고, x-user-id 는
+ *     실제로 존재하는 활성·승인된 사용자여야 한다.
+ *  3) 둘 다 없으면 401. (MCP_API_KEY 가 미설정이면 API 키 경로 자체를 막는다 — fail closed)
+ *
+ * 이후 모든 도구 호출은 PolicyService 로 권한을 검사한다(서비스 계층).
  */
 @Public()
 @Controller('mcp')
 export class McpController {
   private sessions = new Map<string, SseSession>();
 
-  constructor(private mcpService: McpService) {}
+  constructor(
+    private mcpService: McpService,
+    private jwt: JwtService,
+    private prisma: PrismaService,
+  ) {}
 
-  private assertApiKey(req: any) {
+  /**
+   * 요청에서 실제 사용자를 확정한다. 확정할 수 없으면 401.
+   * 반환값은 { id, email } 형태이며 PolicyService 가 그대로 쓴다.
+   */
+  private async resolveUser(req: any) {
+    // 1) Bearer JWT 우선
+    const auth: string | undefined = req.headers['authorization'];
+    if (auth?.startsWith('Bearer ')) {
+      const token = auth.slice(7);
+      let payload: any;
+      try {
+        payload = await this.jwt.verifyAsync(token, {
+          secret: process.env.JWT_SECRET || 'dev-secret',
+        });
+      } catch {
+        throw new UnauthorizedException('유효하지 않은 토큰입니다.');
+      }
+      if (payload?.typ === 'refresh') throw new UnauthorizedException('refresh 토큰은 사용할 수 없습니다.');
+      const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
+      return this.assertUsableUser(user);
+    }
+
+    // 2) API 키 + x-user-id (서버 간 연동)
     const expected = process.env.MCP_API_KEY;
-    if (!expected) return; // 개발 모드: 키 미설정 시 허용
-    const provided = req.headers['x-mcp-api-key'] || req.query.apiKey;
-    if (provided !== expected) throw new UnauthorizedException('Invalid MCP API key');
+    if (expected) {
+      const provided = req.headers['x-mcp-api-key'] || req.query.apiKey;
+      if (provided && provided === expected) {
+        const userId = req.headers['x-user-id'];
+        if (!userId) throw new UnauthorizedException('x-user-id 가 필요합니다.');
+        const user = await this.prisma.user.findUnique({ where: { id: String(userId) } });
+        return this.assertUsableUser(user);
+      }
+    }
+
+    throw new UnauthorizedException('MCP 인증이 필요합니다.');
+  }
+
+  private assertUsableUser(user: any) {
+    if (!user || !user.isActive || !user.isApproved) {
+      throw new UnauthorizedException('사용할 수 없는 계정입니다.');
+    }
+    return { id: user.id, email: user.email };
   }
 
   // ── Streamable HTTP (권장) ───────────────────────────────
   @Post()
   @HttpCode(200)
   async handleHttp(@Body() request: any, @Req() req: any) {
-    this.assertApiKey(req);
-    const user = { id: req.headers['x-user-id'] || 'system' };
+    const user = await this.resolveUser(req);
     try {
       const result = await this.mcpService.handleMethod(request.method, request.params, user);
       return { jsonrpc: '2.0', id: request.id ?? null, result };
@@ -48,8 +105,8 @@ export class McpController {
 
   // ── SSE 세션 시작 ────────────────────────────────────────
   @Get('sse')
-  sse(@Req() req: any, @Res() res: Response) {
-    this.assertApiKey(req);
+  async sse(@Req() req: any, @Res() res: Response) {
+    await this.resolveUser(req);
 
     const sessionId = crypto.randomUUID();
     const subject = new Subject<{ event: string; data: any }>();
@@ -85,9 +142,12 @@ export class McpController {
   // ── SSE 메시지 수신 ──────────────────────────────────────
   @Post('message')
   @HttpCode(202)
-  async handleMessage(@Body() request: any, @Query('sessionId') sessionId: string, @Req() req: any) {
-    this.assertApiKey(req);
-    const user = { id: req.headers['x-user-id'] || 'system' };
+  async handleMessage(
+    @Body() request: any,
+    @Query('sessionId') sessionId: string,
+    @Req() req: any,
+  ) {
+    const user = await this.resolveUser(req);
 
     // 알림(notification)은 응답 없음
     const isNotification = request.id === undefined || request.id === null;
@@ -110,7 +170,8 @@ export class McpController {
 
   // ── 헬스/정보 ────────────────────────────────────────────
   @Get()
-  info() {
+  async info(@Req() req: any) {
+    await this.resolveUser(req);
     return {
       name: 'alm-mcp-server',
       version: '1.0.0',

@@ -709,6 +709,20 @@ async function main() {
     });
     console.log(`  ✓ Template: ASPICE Golden Path v1`);
   }
+
+  // ── 권한 카탈로그 + 역할 매핑 ────────────────────────────
+  // 별도 스크립트(seed-permissions.js)로 분리되어 있는데, 여기서도 호출해
+  // "시드 한 번 = 즉시 로그인 가능한 상태"를 보장한다.
+  // (권한이 비면 PolicyService.can() 이 항상 false 가 되어 아무도 아무것도 못 한다)
+  console.log('\n[권한 카탈로그]');
+  const { execFileSync } = require('child_process');
+  try {
+    execFileSync(process.execPath, [require('path').join(__dirname, 'seed-permissions.js')], {
+      stdio: 'inherit',
+    });
+  } catch (err) {
+    console.error('⚠ 권한 시드 실패 — `npm run seed:permissions` 를 직접 실행하세요.');
+  }
 }
 
 main()

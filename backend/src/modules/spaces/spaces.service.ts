@@ -23,6 +23,55 @@ export class SpacesService {
     });
   }
 
+  /**
+   * 사용자가 접근할 수 있는 스페이스만 반환한다.
+   *
+   * 예전 findAll 은 인증만 되면 전체 스페이스를 반환했다 — 조직 경계가 없는
+   * 멀티테넌트 데이터 유출. 이제 전역 관리자는 전체, 일반 사용자는
+   * 멤버십/스페이스 역할이 있는 것만 본다.
+   */
+  async findAllForUser(userId: string, orgId?: string) {
+    const where: any = orgId ? { orgId } : {};
+    const spaces = await this.prisma.space.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+    });
+    if (spaces.length === 0) return [];
+
+    // 전역 관리자면 필터링 생략 (쿼리 N+1 방지)
+    const globalRoles = await this.prisma.userRole.findMany({
+      where: { userId, spaceId: null },
+      select: { roleId: true },
+    });
+    if (globalRoles.length > 0) {
+      const adminCount = await this.prisma.role.count({
+        where: {
+          id: { in: globalRoles.map((r) => r.roleId) },
+          OR: [{ isSuperAdmin: true }, { name: 'org_admin' }],
+        },
+      });
+      if (adminCount > 0) return spaces;
+    }
+
+    // 멤버십 + 스페이스 범위 역할을 한 번에 조회
+    const [memberships, scopedRoles] = await Promise.all([
+      this.prisma.spaceMember.findMany({
+        where: { userId },
+        select: { spaceId: true },
+      }),
+      this.prisma.userRole.findMany({
+        where: { userId, spaceId: { not: null } },
+        select: { spaceId: true },
+      }),
+    ]);
+    const allowed = new Set<string>([
+      ...memberships.map((m) => m.spaceId),
+      ...scopedRoles.map((r) => r.spaceId!).filter(Boolean),
+    ]);
+
+    return spaces.filter((s) => allowed.has(s.id));
+  }
+
   async findByKey(key: string) {
     const space = await this.prisma.space.findUnique({ where: { key } });
     if (!space) throw new NotFoundException(`Space not found: ${key}`);

@@ -27,6 +27,7 @@ import ApprovalsPage from './pages/spaces/ApprovalsPage';
 import SignaturesPage from './pages/spaces/SignaturesPage';
 import AuditPage from './pages/spaces/AuditPage';
 import MyWorkPage from './pages/spaces/MyWorkPage';
+import AdminPage from './pages/admin/AdminPage';
 import NotFoundPage from './pages/NotFoundPage';
 
 const queryClient = new QueryClient({
@@ -47,6 +48,7 @@ export default function App() {
             <Route element={<AppLayout />}>
               <Route path="/" element={<DashboardPage />} />
               <Route path="/spaces" element={<SpacesListPage />} />
+              <Route path="/admin" element={<AdminPage />} />
 
               <Route path="/spaces/:spaceKey" element={<SpaceLayout />}>
                 <Route index element={<SpaceDashboardPage />} />

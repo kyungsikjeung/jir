@@ -26,6 +26,24 @@ model Organization {
   @@map("organizations")
 }
 
+/// 조직 계층: 전사(Organization) > 부서/팀(Department, parentId 로 자기참조)
+/// 부서와 팀을 같은 테이블로 표현한다. parentId 가 null 이면 최상위(부서),
+/// 있으면 하위(팀). 깊이 제한은 없다(2~3단이 일반적).
+model Department {
+  id        String   @id @default(uuid())
+  orgId     String
+  name      String
+  key       String?
+  parentId  String?
+  leaderId  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([orgId, parentId, name])
+  @@index([orgId])
+  @@index([parentId])
+  @@map("departments")
+}
+
 model User {
   id            String   @id @default(uuid())
   orgId         String
@@ -35,6 +53,7 @@ model User {
   avatarUrl     String?
   title         String?
   department    String?
+  departmentId  String?
   isInternal    Boolean  @default(false)
   isVerified    Boolean  @default(false)
   isApproved    Boolean  @default(false)

@@ -13,8 +13,14 @@ export class NotificationsService {
     });
   }
 
-  async markAsRead(id: string) {
-    return this.prisma.notification.update({ where: { id }, data: { isRead: true, readAt: new Date() } });
+  /** 다른 사람의 알림을 읽음 처리하지 못하도록 userId 로 소유권을 확인한다. */
+  async markAsRead(id: string, userId: string) {
+    const updated = await this.prisma.notification.updateMany({
+      where: { id, userId },
+      data: { isRead: true, readAt: new Date() },
+    });
+    if (updated.count === 0) return null;
+    return this.prisma.notification.findUnique({ where: { id } });
   }
 
   async markAllAsRead(userId: string) {

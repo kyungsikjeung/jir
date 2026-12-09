@@ -199,6 +199,28 @@ describe('AuditService', () => {
     expect(await service.verifyChain()).toBe(false);
   });
 
+  // 회귀: 체인 중간 행을 지우면 previousHash 가 더 이상 직전 행의 chainHash 와
+  // 이어지지 않는다. 실무에서 "꼬리만 지우기"는 허용되지만 "중간 삭제"는 반드시
+  // 탐지되어야 한다 (그렇지 않으면 삭제로 기록을 은폐할 수 있다).
+  it('체인 중간 행이 삭제되면 false 를 반환한다', async () => {
+    const h = (action: string, prev: string | null) =>
+      computeHashV2({
+        previousHash: prev, entityType: 'e', entityId: 'A', action, actorId: 'u1',
+        oldValue: null, newValue: null,
+      });
+    const first = h('create', null);
+    const second = h('update', first);
+    const third = h('delete', second);
+
+    // 중간(second) 행이 사라진 상태 → third.previousHash(second) 가 first 와 불일치
+    prisma.auditLog.findMany.mockResolvedValue([
+      { id: '1', entityType: 'e', entityId: 'A', action: 'create', actorId: 'u1', oldValue: null, newValue: null, previousHash: null, chainHash: first, hashVersion: 3, createdAt: new Date(1) },
+      { id: '3', entityType: 'e', entityId: 'A', action: 'delete', actorId: 'u1', oldValue: null, newValue: null, previousHash: second, chainHash: third, hashVersion: 3, createdAt: new Date(3) },
+    ]);
+
+    expect(await service.verifyChain('e', 'A')).toBe(false);
+  });
+
   // 회귀: 레거시(v1) 행은 구 규칙으로 검증되어야 기존 데이터가 깨지지 않는다.
   it('hashVersion 1 레거시 행(식별 필드만 해시)은 검증된다', async () => {
     const legacyHash = computeHashV1({

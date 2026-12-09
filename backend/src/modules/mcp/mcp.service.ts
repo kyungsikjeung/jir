@@ -1,5 +1,40 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { PolicyService } from '../auth/policy.service';
+
+/**
+ * 도구별 필요 권한.
+ *  - spaceKey: 인자에 스페이스 키가 그대로 담기는 도구
+ *  - issueKey: 작업 항목 키에서 스페이스를 역추적하는 도구
+ *  - pageId:   페이지 ID 에서 스페이스를 역추적하는 도구
+ *  - null:     스페이스에 매이지 않는 도구 (별도 처리)
+ */
+const TOOL_PERMISSIONS: Record<
+  string,
+  { permission: string; spaceKey?: string; issueKey?: string; pageId?: string }
+> = {
+  alm_search_issues: { permission: 'work_item:read', spaceKey: 'spaceKey' },
+  alm_get_issue: { permission: 'work_item:read', issueKey: 'key' },
+  alm_create_issue: { permission: 'work_item:create', spaceKey: 'spaceKey' },
+  alm_update_issue: { permission: 'work_item:update', issueKey: 'key' },
+  alm_transition_issue: { permission: 'work_item:update', issueKey: 'key' },
+  alm_add_comment: { permission: 'work_item:read', issueKey: 'key' },
+  alm_link_issues: { permission: 'trace:manage', issueKey: 'fromKey' },
+  alm_search_pages: { permission: 'document:read', spaceKey: 'spaceKey' },
+  alm_get_page: { permission: 'document:read', pageId: 'pageId' },
+  alm_create_page: { permission: 'document:create', spaceKey: 'spaceKey' },
+  alm_update_page: { permission: 'document:update', pageId: 'pageId' },
+  alm_get_traceability: { permission: 'trace:read', spaceKey: 'spaceKey' },
+  alm_get_coverage: { permission: 'trace:read', spaceKey: 'spaceKey' },
+  alm_get_compliance_status: { permission: 'compliance:read', spaceKey: 'spaceKey' },
+  alm_create_baseline: { permission: 'baseline:create', spaceKey: 'spaceKey' },
+  alm_get_project_summary: { permission: 'space:read', spaceKey: 'spaceKey' },
+};
 
 export interface McpToolResult {
   content: Array<{ type: 'text'; text: string }>;
@@ -13,7 +48,10 @@ export interface McpToolResult {
  */
 @Injectable()
 export class McpService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private policy: PolicyService,
+  ) {}
 
   // ── JSON-RPC 디스패치 ─────────────────────────────────────
   async handleMethod(method: string, params: any, user: any) {
@@ -91,11 +129,81 @@ export class McpService {
   // ── 도구 실행 ─────────────────────────────────────────────
   private async executeTool(name: string, args: any, user: any): Promise<McpToolResult> {
     try {
+      await this.authorize(name, args, user);
       const data = await this.dispatch(name, args, user);
       return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
     } catch (e: any) {
       return { content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true };
     }
+  }
+
+  /**
+   * 도구별 권한 검사. 서비스 계층에서 강제하므로 컨트롤러를 우회해도 적용된다.
+   * 스페이스를 특정할 수 없으면 거부한다 (기본 거부 — fail closed).
+   */
+  private async authorize(name: string, args: any, user: any) {
+    if (!user?.id) throw new ForbiddenException('인증된 사용자가 필요합니다.');
+
+    const rule = TOOL_PERMISSIONS[name];
+    if (!rule) {
+      // 권한 표에 없는 도구는 스페이스 무관 도구(alm_list_spaces)뿐이다.
+      if (name === 'alm_list_spaces') return;
+      throw new ForbiddenException(`권한이 정의되지 않은 도구입니다: ${name}`);
+    }
+
+    const spaceId = await this.resolveSpaceIdForTool(name, args, rule);
+    if (!spaceId) throw new ForbiddenException('스페이스를 특정할 수 없습니다.');
+
+    const allowed = await this.policy.can(user.id, spaceId, rule.permission);
+    if (!allowed) {
+      throw new ForbiddenException(`권한이 없습니다: ${rule.permission}`);
+    }
+  }
+
+  private async resolveSpaceIdForTool(
+    name: string,
+    args: any,
+    rule: { spaceKey?: string; issueKey?: string; pageId?: string },
+  ): Promise<string | undefined> {
+    if (rule.spaceKey) {
+      const key = args[rule.spaceKey];
+      if (!key) return undefined;
+      const space = await this.prisma.space.findUnique({ where: { key }, select: { id: true } });
+      return space?.id;
+    }
+
+    if (rule.issueKey) {
+      // alm_add_comment 는 key 가 이슈 키이거나 페이지 ID 일 수 있다.
+      const key = args[rule.issueKey];
+      if (!key) return undefined;
+      const item = await this.prisma.workItem.findFirst({
+        where: name === 'alm_add_comment' ? { OR: [{ key }, { id: key }] } : { key },
+        select: { spaceId: true },
+      });
+      return item?.spaceId;
+    }
+
+    if (rule.pageId) {
+      const pageId = args[rule.pageId];
+      if (!pageId) {
+        // alm_get_page 는 key 로도 조회할 수 있다.
+        if (args.key) {
+          const item = await this.prisma.workItem.findFirst({
+            where: { key: args.key },
+            select: { spaceId: true },
+          });
+          return item?.spaceId;
+        }
+        return undefined;
+      }
+      const item = await this.prisma.workItem.findUnique({
+        where: { id: pageId },
+        select: { spaceId: true },
+      });
+      return item?.spaceId;
+    }
+
+    return undefined;
   }
 
   private async dispatch(name: string, args: any, user: any) {
@@ -116,10 +224,19 @@ export class McpService {
       case 'alm_get_compliance_status': return this.getCompliance(args.spaceKey);
       case 'alm_create_baseline': return this.createBaseline(args, user);
       case 'alm_get_project_summary': return this.getProjectSummary(args.spaceKey);
-      case 'alm_list_spaces': return this.prisma.space.findMany({ orderBy: { createdAt: 'desc' } });
+      case 'alm_list_spaces': return this.listAccessibleSpaces(user);
       default:
         throw new BadRequestException(`Unknown tool: ${name}`);
     }
+  }
+
+  /** 사용자가 접근할 수 있는 스페이스만 반환한다 (전체 스페이스 노출 방지). */
+  private async listAccessibleSpaces(user: any) {
+    const spaces = await this.prisma.space.findMany({ orderBy: { createdAt: 'desc' } });
+    const checks = await Promise.all(
+      spaces.map(async (s) => ((await this.policy.canAccessSpace(user.id, s.id)) ? s : null)),
+    );
+    return checks.filter(Boolean);
   }
 
   // ── helpers ───────────────────────────────────────────────
